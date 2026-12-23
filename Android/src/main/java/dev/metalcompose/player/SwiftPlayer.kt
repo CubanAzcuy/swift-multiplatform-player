@@ -125,7 +125,9 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title.ifEmpty { null }).build()).build()
         position = startMs; playWhenReady = true; selection = null
         // The headers belong to the data source, so another address gets another player.
-        dispose(); build()
+        dispose()
+        listener?.onTracks(""); listener?.onCue("")
+        build()
     }
     private fun uri(s: String): Uri = when {
         s.startsWith("asset:") && !s.startsWith("asset://") -> Uri.parse("asset:///" + s.removePrefix("asset:"))
