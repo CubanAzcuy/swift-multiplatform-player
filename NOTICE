@@ -36,3 +36,7 @@ Linux only: the player links statically with Skia (https://skia.org), which is d
 repository. Skia is Copyright (c) 2011 Google Inc., BSD 3-Clause License, in `LICENSES/BSD-3-Clause-Skia.txt`. The
 prebuilt archive (JetBrains' skia-pack) also has HarfBuzz, ICU, FreeType, libpng, libjpeg-turbo, libwebp, zlib and
 Expat, each under its own license, which a distributed program has to carry.
+
+Linux only: the window uses SDL (https://libsdl.org), built from its official source release by
+`Platforms/Linux/get-sdl.sh` and linked statically. It is not part of this repository. Copyright (C) 1997-2026 Sam
+Lantinga <slouken@libsdl.org>, zlib License.
