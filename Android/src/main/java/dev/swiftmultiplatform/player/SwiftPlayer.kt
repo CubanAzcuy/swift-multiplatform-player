@@ -41,6 +41,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -77,6 +78,8 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
     private var surface: PlayerSurface? = null
+    /// The surfaces that asked for this player, the last one shown: when it leaves, the one before it has the picture again.
+    private val surfaces = ArrayList<PlayerSurface>()
     // What a new ExoPlayer starts from.
     private var item: MediaItem? = null
     private var headers = mapOf<String, String>()
@@ -161,7 +164,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         if (withSession) {
             val s = MediaSession.Builder(context, p).setId("compose-${UUID.randomUUID()}").build()
             session = s
-            if (background) { PlaybackService.current = s; context.startService(Intent(context, PlaybackService::class.java)) }
+            if (background) { PlaybackService.sessions.add(s); context.startService(Intent(context, PlaybackService::class.java)) }
         }
         tick.run()
     }
@@ -172,7 +175,8 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private fun dispose() {
         main.removeCallbacks(tick)
         session?.let {
-            if (PlaybackService.current === it) { PlaybackService.current = null; context.stopService(Intent(context, PlaybackService::class.java)) }
+            // The service goes with the last player that plays in the background.
+            if (PlaybackService.sessions.remove(it) && PlaybackService.sessions.isEmpty()) context.stopService(Intent(context, PlaybackService::class.java))
             it.release()
         }
         session = null
@@ -184,7 +188,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         if (fullScreen) setFullScreen(false)
         released = true; item = null
         dispose(); updatePip()
-        surface?.player = null; surface = null
+        surfaces.forEach { it.player = null }; surfaces.clear(); surface = null
         listener = null
         activity?.application?.unregisterActivityLifecycleCallbacks(lifecycle)
     }
@@ -220,6 +224,8 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
             for (t in 0 until group.length) {
                 if (!group.isTrackSupported(t)) continue
                 val f = group.getTrackFormat(t)
+                // Picture subtitles aren't drawn (cues go to Swift as text), so they aren't offered.
+                if (f.sampleMimeType == MimeTypes.APPLICATION_PGS || f.sampleMimeType == MimeTypes.APPLICATION_DVBSUBS) continue
                 val language = f.language?.takeIf { it != "und" } ?: ""
                 val label = f.label ?: if (kind == 0 && f.height > 0) "${f.height}p" else if (language.isNotEmpty()) Locale.forLanguageTag(language).displayLanguage else "Track ${lines.size + 1}"
                 lines += "$kind\t$g:$t\t$language\t${if (group.isTrackSelected(t)) 1 else 0}\t${label.replace('\t', ' ').replace('\n', ' ')}"
@@ -241,16 +247,20 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
 
     // The surface the picture goes to.
     internal fun attach(s: PlayerSurface) {
-        if (surface === s) return
-        surface?.player = null
-        surface = s
-        player?.let { it.setVideoSurfaceView(s.view); s.videoSize(it.videoSize); s.playing(it.isPlaying) }
-        updatePip()
+        surfaces.remove(s); surfaces.add(s)
+        if (surface !== s) show(s)
     }
     internal fun detach(s: PlayerSurface) {
+        surfaces.remove(s)
         if (surface !== s) return
         player?.clearVideoSurfaceView(s.view)
         surface = null
+        surfaces.lastOrNull()?.let { show(it) } ?: updatePip()
+    }
+    private fun show(s: PlayerSurface) {
+        surface?.playing(false)
+        surface = s
+        player?.let { it.setVideoSurfaceView(s.view); s.videoSize(it.videoSize); s.playing(it.isPlaying) }
         updatePip()
     }
 
@@ -282,8 +292,11 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         }
         val size = player?.videoSize
         if (!tv) {
-            if (on && size != null && size.width > size.height) { orientationBefore = a.requestedOrientation; a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
-            else if (!on) a.requestedOrientation = orientationBefore
+            if (on) {
+                // Kept every time: leaving puts back what the app had, a lock of its own for one.
+                orientationBefore = a.requestedOrientation
+                if (size != null && size.width > size.height) a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else a.requestedOrientation = orientationBefore
         }
         if (player == null) listener?.onState(Player.STATE_IDLE, false, position, 0, 0, speed, 0, 0, on, "") else report()
     }

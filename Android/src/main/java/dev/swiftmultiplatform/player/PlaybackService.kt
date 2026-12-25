@@ -26,11 +26,15 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = current
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Started by the player itself, with no controller connected: the session has to be handed over.
-        current?.let { if (!isSessionAdded(it)) addSession(it) }
+        sessions.forEach { if (!isSessionAdded(it)) addSession(it) }
         return super.onStartCommand(intent, flags, startId)
     }
     /** Swiped away from the recents: nothing goes on playing unnoticed. */
     override fun onTaskRemoved(rootIntent: Intent?) = pauseAllPlayersAndStopSelf()
 
-    internal companion object { var current: MediaSession? = null }
+    internal companion object {
+        val sessions = ArrayList<MediaSession>()
+        /** What a controller that just connects gets. */
+        val current: MediaSession? get() = sessions.lastOrNull()
+    }
 }
