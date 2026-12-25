@@ -88,6 +88,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private var fullScreen = false
     private var orientationBefore = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var released = false
+    private var stopped = false
 
     private val tick = object : Runnable {
         override fun run() { report(); if (player?.isPlaying == true || player?.playbackState == Player.STATE_BUFFERING) main.postDelayed(this, 250) }
@@ -102,8 +103,8 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         override fun onVideoSizeChanged(size: VideoSize) { surface?.videoSize(size) }
     }
     private val lifecycle = object : Application.ActivityLifecycleCallbacks {
-        override fun onActivityStarted(a: Activity) { if (a === activity && player == null && item != null) build() }
-        override fun onActivityStopped(a: Activity) { if (a === activity && !background) stop() }
+        override fun onActivityStarted(a: Activity) { if (a === activity) { stopped = false; if (player == null && item != null) build() } }
+        override fun onActivityStopped(a: Activity) { if (a === activity && !background) { stopped = true; stop() } }
         override fun onActivityDestroyed(a: Activity) { if (a === activity) release() }
         override fun onActivityCreated(a: Activity, state: Bundle?) {}
         override fun onActivityResumed(a: Activity) {}
@@ -133,7 +134,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         if (p != null && this.headers == builtWith) {
             p.trackSelectionParameters = TrackSelectionParameters.DEFAULT
             p.setMediaItem(item!!, position); p.playWhenReady = true; p.prepare()
-        } else { dispose(); build() }
+        } else { dispose(); if (!stopped) build() }     // opened behind the app's back: built when it shows again
     }
     private fun uri(s: String): Uri = when {
         s.startsWith("asset:") && !s.startsWith("asset://") -> Uri.parse("asset:///" + s.removePrefix("asset:"))
@@ -206,7 +207,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         val p = player ?: return
         val size = p.videoSize
         val error: PlaybackException? = p.playerError
-        listener?.onState(p.playbackState, p.playWhenReady, p.currentPosition, p.duration.let { if (it == C.TIME_UNSET) 0 else it }, p.bufferedPosition,
+        listener?.onState(p.playbackState, p.playWhenReady, p.currentPosition, p.duration.let { if (it == C.TIME_UNSET || p.isCurrentMediaItemLive) 0 else it }, p.bufferedPosition,
             p.playbackParameters.speed, size.width, size.height, fullScreen, error?.let { it.cause?.message?.let { m -> "${it.errorCodeName}: $m" } ?: it.errorCodeName } ?: "")
     }
 

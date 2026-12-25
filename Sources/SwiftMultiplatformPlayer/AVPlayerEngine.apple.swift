@@ -97,6 +97,9 @@ public final class AVPlayerEngine: VideoPlayerEngine {
 
     // MARK: State
 
+    /// Why the last `open` was refused: kept, or the next tick would write over it.
+    private var failure: String?
+
     private func update() {
         guard !released else { return }
         var s = snapshot.value
@@ -110,7 +113,7 @@ public final class AVPlayerEngine: VideoPlayerEngine {
             s.bufferedMs = item.loadedTimeRanges.map { ms($0.timeRangeValue.end) }.max() ?? 0
             s.videoWidth = Int(item.presentationSize.width); s.videoHeight = Int(item.presentationSize.height)
             s.tracks = tracks(item)
-        } else { s.state = .idle; s.tracks = [] }
+        } else { s.state = failure.map { .failed($0) } ?? .idle; s.tracks = [] }
         s.speed = speed
         s.isPictureInPicture = picture?.controller.isPictureInPictureActive ?? false
         if s != snapshot.value { snapshot.value = s }
@@ -140,7 +143,8 @@ public final class AVPlayerEngine: VideoPlayerEngine {
     public func open(_ source: MediaSource) {
         let url = source.url.hasPrefix("asset:") ? Bundle.main.url(forResource: String(source.url.dropFirst(6)), withExtension: nil)
             : source.url.hasPrefix("/") ? URL(fileURLWithPath: source.url) : URL(string: source.url)
-        guard let url else { snapshot.value.state = .failed("No such address: \(source.url)"); return }
+        failure = nil
+        guard let url else { failure = "No such address: \(source.url)"; player.replaceCurrentItem(with: nil); update(); return }
         ended = false; groups = [:]
         let asset = AVURLAsset(url: url, options: source.headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": source.headers])
         let item = AVPlayerItem(asset: asset)
@@ -241,7 +245,7 @@ public func VideoSurface(engine: any VideoPlayerEngine, modifier: Modifier = .em
 
 /// A player that lives as long as the place in the composition that asks for it.
 public func rememberVideoPlayer(options: PlayerOptions = PlayerOptions(), file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) -> any VideoPlayerEngine {
-    let engine = remember(options.mediaSession, options.backgroundPlayback, options.pictureInPicture, file: file, line: line, column: column) { AVPlayerEngine(options: options) }
+    let engine = remember(AnyHashable(options), file: file, line: line, column: column) { AVPlayerEngine(options: options) }
     DisposableEffect(ObjectIdentifier(engine), file: file, line: line, column: column &+ 1) { return { engine.release() } }
     return engine
 }

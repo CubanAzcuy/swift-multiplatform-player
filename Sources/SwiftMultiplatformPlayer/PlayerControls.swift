@@ -43,22 +43,28 @@ private func playerKey(_ k: Key) -> PlayerKey {
 enum PlayerSymbol { case play, pause, back10, forward10, fullscreen, fullscreenExit, subtitles, audio, pip }
 
 /// The picture, its subtitles and (with `controls`) the controls, on black.
+@Composable
 public func VideoPlayer(engine: any VideoPlayerEngine, modifier: Modifier = .empty, contentMode: VideoContentMode = .fit, controls: Bool = true,
                         file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) {
     Box(modifier.background(Color(0xFF000000)), file: file, line: line, column: column) {
         VideoSurface(engine: engine, modifier: Modifier.empty.fillMaxSize(), contentMode: contentMode)
         SubtitleOverlay(engine: engine, modifier: Modifier.empty.align(.bottomCenter).padding(EdgeInsets(left: 16, top: 0, right: 16, bottom: 28)))
         // A picture in picture window has the system's own buttons.
-        if controls && !engine.snapshot.value.isPictureInPicture { PlayerControls(engine: engine) }
+        let small = remember(ObjectIdentifier(engine), file: file, line: line, column: column) { derivedStateOf { engine.snapshot.value.isPictureInPicture } }
+        if controls && !small.value { PlayerControls(engine: engine) }
     }
 }
 
+@Composable
 public func SubtitleOverlay(engine: any VideoPlayerEngine, modifier: Modifier = .empty, file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) {
-    let text = engine.snapshot.value.cues.map(\.text).joined(separator: "\n")
-    guard !text.isEmpty else { return }
-    Text(text, modifier: modifier.background(Color(0xB0000000), shape: .rounded(4)).padding(horizontal: 8, vertical: 2), size: 16, color: .white, textAlign: .center)
+    let cues = remember(ObjectIdentifier(engine), file: file, line: line, column: column) { derivedStateOf { engine.snapshot.value.cues.map(\.text).joined(separator: "\n") } }
+    let text = cues.value
+    if !text.isEmpty {
+        Text(text, modifier: modifier.background(Color(0xB0000000), shape: .rounded(4)).padding(horizontal: 8, vertical: 2), size: 16, color: .white, textAlign: .center)
+    }
 }
 
+@Composable
 public func PlayerControls(engine: any VideoPlayerEngine, modifier: Modifier = .empty, file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) {
     let visible = remember(file: file, line: line, column: column) { mutableStateOf(true) }
     let touched = remember(file: file, line: line, column: column &+ 1) { mutableStateOf(0) }
@@ -68,7 +74,12 @@ public func PlayerControls(engine: any VideoPlayerEngine, modifier: Modifier = .
     let whole = remember(file: file, line: line, column: column &+ 5) { FocusRequester() }
     let main = remember(file: file, line: line, column: column &+ 6) { FocusRequester() }
     let inside = remember(file: file, line: line, column: column &+ 7) { mutableStateOf(false) }
-    let s = engine.snapshot.value
+    // All but what moves four times a second or more, which the time, the seek bar and the subtitles read by themselves: a tick
+    // then composes only those anew.
+    let steady = remember(ObjectIdentifier(engine), file: file, line: line, column: column &+ 8) {
+        derivedStateOf { var s = engine.snapshot.value; s.positionMs = 0; s.bufferedMs = 0; s.cues = []; return s }
+    }
+    let s = steady.value
     let hides = ControlsRules.hides(state: s.state, scrubbing: scrub.value >= 0, menuOpen: menu.value != 0, screenReader: LocalAccessibilityManager.current.isVoiceOverRunning)
     LaunchedEffect(hides, touched.value, visible.value, file: file, line: line, column: column) { _ in
         guard hides && visible.value else { return }
@@ -127,13 +138,11 @@ public func PlayerControls(engine: any VideoPlayerEngine, modifier: Modifier = .
             Column(Modifier.empty.align(.bottomCenter).fillMaxWidth().padding(horizontal: 8)) {
                 PlayerSeekBar(engine: engine, scrub: scrub, use: use)
                 Row(Modifier.empty.fillMaxWidth(), verticalAlignment: .center) {
-                    let at = scrub.value >= 0 ? scrub.value : s.positionMs
-                    Text("\(PlaybackTime.text(at)) / \(PlaybackTime.text(s.durationMs))",
-                         modifier: Modifier.empty.padding(start: 8).semantics { $0.contentDescription = "\(PlaybackTime.spoken(at)) of \(PlaybackTime.spoken(s.durationMs))" }, size: 13, color: .white)
+                    PlayerTime(engine: engine, scrub: scrub)
                     Spacer(Modifier.empty.weight(1))
-                    if !s.tracks(.subtitle).isEmpty { TrackMenu(engine: engine, kind: .subtitle, menu: menu, icon: .subtitles, label: "Subtitles", use: use) }
-                    if s.tracks(.audio).count > 1 { TrackMenu(engine: engine, kind: .audio, menu: menu, icon: .audio, label: "Audio track", use: use) }
-                    SpeedMenu(engine: engine, menu: menu, use: use)
+                    if !s.tracks(.subtitle).isEmpty { TrackMenu(engine: engine, kind: .subtitle, tracks: s.tracks(.subtitle), menu: menu, icon: .subtitles, label: "Subtitles", use: use) }
+                    if s.tracks(.audio).count > 1 { TrackMenu(engine: engine, kind: .audio, tracks: s.tracks(.audio), menu: menu, icon: .audio, label: "Audio track", use: use) }
+                    SpeedMenu(engine: engine, speed: s.speed, menu: menu, use: use)
                     if engine.supportsPictureInPicture { PlayerButton(.pip, "Picture in picture") { engine.enterPictureInPicture() } }
                     PlayerButton(s.isFullScreen ? PlayerSymbol.fullscreenExit : .fullscreen, s.isFullScreen ? "Leave full screen" : "Full screen") {
                         engine.setFullScreen(!s.isFullScreen); use()
@@ -144,21 +153,27 @@ public func PlayerControls(engine: any VideoPlayerEngine, modifier: Modifier = .
     }
 }
 
+/// Where the video is, and how long.
+@Composable
+private func PlayerTime(engine: any VideoPlayerEngine, scrub: MutableState<Int64>) {
+    let s = engine.snapshot.value, at = scrub.value >= 0 ? scrub.value : s.positionMs
+    Text("\(PlaybackTime.text(at)) / \(PlaybackTime.text(s.durationMs))",
+         modifier: Modifier.empty.padding(start: 8).semantics { $0.contentDescription = "\(PlaybackTime.spoken(at)) of \(PlaybackTime.spoken(s.durationMs))" }, size: 13, color: .white)
+}
+
 /// One line of a menu of the controls.
 struct PlayerChoice {
     let title: String, isSelected: Bool, choose: () -> Void
 }
 
-private func SpeedMenu(engine: any VideoPlayerEngine, menu: MutableState<Int>, use: @escaping () -> Void, file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) {
-    let speed = engine.snapshot.value.speed
+private func SpeedMenu(engine: any VideoPlayerEngine, speed: Float, menu: MutableState<Int>, use: @escaping () -> Void, file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) {
     func name(_ v: Float) -> String { v == v.rounded() ? "\(Int(v))x" : "\(v)x" }
     PlayerMenuButton(symbol: nil, title: name(speed), label: "Playback speed \(name(speed))", own: .speed, menu: menu, use: use,
                      choices: playerSpeeds.map { v in PlayerChoice(title: name(v), isSelected: v == speed) { engine.setSpeed(v) } }, file: file, line: line, column: column)
 }
 
-private func TrackMenu(engine: any VideoPlayerEngine, kind: TrackKind, menu: MutableState<Int>, icon: PlayerSymbol, label: String, use: @escaping () -> Void,
+private func TrackMenu(engine: any VideoPlayerEngine, kind: TrackKind, tracks: [MediaTrack], menu: MutableState<Int>, icon: PlayerSymbol, label: String, use: @escaping () -> Void,
                        file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) {
-    let tracks = engine.snapshot.value.tracks(kind)
     let off = kind == .subtitle ? [PlayerChoice(title: "Off", isSelected: !tracks.contains { $0.isSelected }) { engine.selectTrack(kind, id: nil) }] : []
     PlayerMenuButton(symbol: icon, title: "", label: label, own: kind == .audio ? .audio : .subtitles, menu: menu, use: use,
                      choices: off + tracks.map { t in PlayerChoice(title: t.label, isSelected: t.isSelected) { engine.selectTrack(kind, id: t.id) } }, file: file, line: line, column: column)

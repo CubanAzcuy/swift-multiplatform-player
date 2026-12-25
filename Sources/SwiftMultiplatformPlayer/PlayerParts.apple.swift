@@ -32,6 +32,7 @@ func PlayerSpinner(_ modifier: Modifier, file: StaticString = #fileID, line: UIn
 }
 
 /// The position and a thumb to drag. The video moves there when the finger lets go.
+@Composable
 func PlayerSeekBar(engine: any VideoPlayerEngine, scrub: MutableState<Int64>, use: @escaping () -> Void,
                    file: StaticString = #fileID, line: UInt = #line, column: UInt = #column) {
     let s = engine.snapshot.value, duration = s.durationMs, at = scrub.value >= 0 ? scrub.value : s.positionMs
