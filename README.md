@@ -1,5 +1,8 @@
 # Swift Multiplatform Player
 
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-blue)](LICENSE)
+![State: experimental](https://img.shields.io/badge/state-experimental-orange)
+
 Video with the system's own players, AVPlayer on Apple and Media3 on Android, for [Swift Multiplatform](https://github.com/CubanAzcuy/swift-multiplatform).
 
 > [!WARNING]
@@ -41,4 +44,8 @@ neighbours come from GitHub.
 
 ## License
 
+[Apache License 2.0](LICENSE).
+
 [NOTICE](NOTICE) says what comes from where; the license texts are in [LICENSES](LICENSES).
+
+Want to help? See [Contributing](CONTRIBUTING.md).
