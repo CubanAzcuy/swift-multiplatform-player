@@ -127,9 +127,10 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title.ifEmpty { null }).build()).build()
         position = startMs; playWhenReady = true; selection = null
         listener?.onTracks(""); listener?.onCue("")
-        // The headers belong to the data source: with others it takes another player, and so does a session, which shows the title.
+        // The headers belong to the data source: with others it takes another player. A session shows its player's item, so it stays, and with
+        // it the service: Android lets no app start one from the background, where a playlist goes on to its next item.
         val p = player
-        if (p != null && !withSession && this.headers == builtWith) {
+        if (p != null && this.headers == builtWith) {
             p.trackSelectionParameters = TrackSelectionParameters.DEFAULT
             p.setMediaItem(item!!, position); p.playWhenReady = true; p.prepare()
         } else { dispose(); build() }

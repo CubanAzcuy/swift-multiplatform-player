@@ -15,8 +15,12 @@
  */
 // Modified for SwiftMultiplatform: the controls over the video, in Compose. They hide by themselves while it plays, a tap or a key
 // brings them back, and a TV remote works them.
+#if canImport(UIKit) || os(Android) || os(Linux)
 #if os(Android) || os(Linux)
 import SwiftMultiplatformFoundation
+#else
+import UIKit
+#endif
 import SwiftMultiplatform
 import SwiftMultiplatformRuntime
 

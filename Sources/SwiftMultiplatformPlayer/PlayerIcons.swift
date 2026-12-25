@@ -14,8 +14,12 @@
  * limitations under the License.
  */
 // Modified for SwiftMultiplatform: the Material icons the controls need (Apache 2.0, material-design-icons).
+#if canImport(UIKit) || os(Android) || os(Linux)
 #if os(Android) || os(Linux)
 import SwiftMultiplatformFoundation
+#else
+import UIKit
+#endif
 import SwiftMultiplatform
 
 enum PlayerIcons {
