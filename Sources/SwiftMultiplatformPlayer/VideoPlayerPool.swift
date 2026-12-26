@@ -109,10 +109,12 @@ import SwiftMultiplatform
 private final class InView { var now = false }
 
 /// The picture of `source`, played by one of the pool's players while this is in the composition. `placeholder` stands in until
-/// it moves. Players are handed on, so whether it is `muted` is said here.
+/// it moves. Players are handed on, so whether it is `muted` is said here. `overlay` lies over the picture and gets the player, for
+/// controls. As movable content it goes from a list to a page of its own with its player and without a stop.
 @Composable
 public func PooledVideo(_ source: MediaSource, pool: VideoPlayerPool, modifier: Modifier = .empty, contentMode: VideoContentMode = .fill,
-                        muted: Bool = true, placeholder: @escaping () -> Void = {}) {
+                        muted: Bool = true, placeholder: @escaping () -> Void = {},
+                        overlay: @escaping (any VideoPlayerEngine) -> Void = { _ in }) {
     let ticket = remember(source, ObjectIdentifier(pool)) { pool.take(source) }
     // The position changes several times a second; only this is read here, or the row would be composed as often.
     let hasPicture = remember(ObjectIdentifier(ticket)) { derivedStateOf { (ticket.player.value?.snapshot.value.videoWidth ?? 0) > 0 } }
@@ -123,6 +125,7 @@ public func PooledVideo(_ source: MediaSource, pool: VideoPlayerPool, modifier: 
             SideEffect { if player.snapshot.value.isMuted != muted { player.setMuted(muted) } }
             VideoSurface(engine: player, modifier: Modifier.empty.fillMaxSize(), contentMode: contentMode)
             if !hasPicture.value { placeholder() }
+            overlay(player)
         } else { placeholder() }
     }
 }
