@@ -4,7 +4,7 @@ plugins { id("com.android.library") }
 android {
     namespace = "dev.swiftmultiplatform.player"
     compileSdk = 37
-    defaultConfig { minSdk = 29; consumerProguardFiles("consumer-rules.pro") }
+    defaultConfig { minSdk = 28; consumerProguardFiles("consumer-rules.pro") }
 }
 
 dependencies {
