@@ -68,6 +68,8 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
                   private val loops: Boolean, private var muted: Boolean) {
     interface Listener {
         fun onState(state: Int, playWhenReady: Boolean, position: Long, duration: Long, buffered: Long, speed: Float, width: Int, height: Int, fullScreen: Boolean, error: String)
+        /** Comes before [onTracks], a line for each of its lines. */
+        fun onTrackDetails(details: String)
         fun onTracks(tracks: String)
         fun onCue(text: String)
         fun onPictureInPicture(on: Boolean)
@@ -106,7 +108,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
             main.removeCallbacks(tick); tick.run()
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED)) { surface?.playing(p.isPlaying); updatePip() }
         }
-        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { listener?.onTracks(describe(tracks)) }
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { listener?.onTrackDetails(details(tracks)); listener?.onTracks(describe(tracks)) }
         override fun onCues(cues: CueGroup) { listener?.onCue(cues.cues.mapNotNull { it.text?.toString() }.joinToString("\n")) }
         override fun onVideoSizeChanged(size: VideoSize) { surface?.videoSize(size) }
     }
@@ -237,6 +239,25 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
 
     // Tracks: "group:track" is a track's id.
     private fun type(kind: Int) = when (kind) { 0 -> C.TRACK_TYPE_VIDEO; 1 -> C.TRACK_TYPE_AUDIO; else -> C.TRACK_TYPE_TEXT }
+    /** The id [describe] gives, MIME type, codecs, channels, flags (1 default, 2 forced), the id in the file, 1 for a subtitle file of its own. */
+    private fun details(tracks: androidx.media3.common.Tracks): String {
+        // With subtitle files of their own Media3 puts "0:" before the ids of the video's tracks, "1:" and on before the files'.
+        val merged = item?.localConfiguration?.subtitleConfigurations?.isNotEmpty() == true
+        val lines = ArrayList<String>()
+        tracks.groups.forEachIndexed { g, group ->
+            for (t in 0 until group.length) {
+                val f = group.getTrackFormat(t)
+                val id = f.id ?: ""
+                val source = if (merged) id.substringBefore(':', "").toIntOrNull() else null
+                val flags = (if (f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0) 1 else 0) or (if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) 2 else 0)
+                // Media3 hands subtitles on as cues; what they were stands in `codecs` then.
+                val mime = if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) f.codecs ?: "" else f.sampleMimeType ?: ""
+                lines += listOf("$g:$t", mime, f.codecs ?: "", if (f.channelCount > 0) f.channelCount else 0, flags,
+                    if (source != null) id.substringAfter(':') else id, if ((source ?: 0) > 0) 1 else 0).joinToString("\t") { it.toString().replace('\t', ' ').replace('\n', ' ') }
+            }
+        }
+        return lines.joinToString("\n")
+    }
     private fun describe(tracks: androidx.media3.common.Tracks): String {
         val lines = ArrayList<String>()
         tracks.groups.forEachIndexed { g, group ->
