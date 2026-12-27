@@ -28,6 +28,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -47,6 +48,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -72,6 +74,9 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         /** Comes before [onTracks], a line for each of its lines. */
         fun onTrackDetails(details: String)
         fun onTracks(tracks: String)
+        /** A subtitle that is a picture (PGS, VobSub, DVB); all of them come before the [onCue] they belong to. [place]: x, y, width and height as
+         *  parts of the canvas they were made for, then the canvas's size in pixels. */
+        fun onCuePicture(bitmap: Bitmap, place: String)
         fun onCue(text: String)
         fun onPictureInPicture(on: Boolean)
     }
@@ -111,7 +116,10 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED)) { surface?.playing(p.isPlaying); updatePip() }
         }
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { listener?.onTrackDetails(details(tracks)); listener?.onTracks(describe(tracks)) }
-        override fun onCues(cues: CueGroup) { listener?.onCue(cues.cues.mapNotNull { it.text?.toString() }.joinToString("\n")) }
+        override fun onCues(cues: CueGroup) {
+            cues.cues.forEach { cue -> cue.bitmap?.let { b -> place(cue, b)?.let { listener?.onCuePicture(b, it) } } }
+            listener?.onCue(cues.cues.mapNotNull { it.text?.toString() }.joinToString("\n"))
+        }
         override fun onVideoSizeChanged(size: VideoSize) { surface?.videoSize(size) }
     }
     private val lifecycle = object : Application.ActivityLifecycleCallbacks {
@@ -247,6 +255,19 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
             p.playbackParameters.speed, size.width, size.height, fullScreen, error?.let { it.cause?.message?.let { m -> "${it.errorCodeName}: $m" } ?: it.errorCodeName } ?: "")
     }
 
+    /** Where a picture subtitle goes: its top left corner and size; null when it doesn't say how large it is. */
+    private fun place(cue: Cue, bitmap: Bitmap): String? {
+        if (cue.size == Cue.DIMEN_UNSET || cue.size <= 0f || bitmap.width == 0 || bitmap.height == 0) return null
+        val canvasWidth = bitmap.width / cue.size
+        // Without a height of its own the picture keeps its shape, on a 16:9 canvas.
+        val canvasHeight = if (cue.bitmapHeight != Cue.DIMEN_UNSET && cue.bitmapHeight > 0f) bitmap.height / cue.bitmapHeight else canvasWidth * 9 / 16
+        val height = bitmap.height / canvasHeight
+        val x = if (cue.position == Cue.DIMEN_UNSET) (1 - cue.size) / 2 else cue.position - cue.size * part(cue.positionAnchor)
+        val y = if (cue.line == Cue.DIMEN_UNSET || cue.lineType != Cue.LINE_TYPE_FRACTION) 0.95f - height else cue.line - height * part(cue.lineAnchor)
+        return listOf(x, y, cue.size, height, canvasWidth, canvasHeight).joinToString("\t")
+    }
+    private fun part(anchor: Int) = when (anchor) { Cue.ANCHOR_TYPE_MIDDLE -> 0.5f; Cue.ANCHOR_TYPE_END -> 1f; else -> 0f }
+
     // Tracks: "group:track" is a track's id.
     private fun type(kind: Int) = when (kind) { 0 -> C.TRACK_TYPE_VIDEO; 1 -> C.TRACK_TYPE_AUDIO; else -> C.TRACK_TYPE_TEXT }
     /** The id [describe] gives, MIME type, codecs, channels, flags (1 default, 2 forced), the id in the file, 1 for a subtitle file of its own. */
@@ -275,8 +296,6 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
             for (t in 0 until group.length) {
                 if (!group.isTrackSupported(t)) continue
                 val f = group.getTrackFormat(t)
-                // Picture subtitles aren't drawn (cues go to Swift as text), so they aren't offered.
-                if (f.sampleMimeType == MimeTypes.APPLICATION_PGS || f.sampleMimeType == MimeTypes.APPLICATION_DVBSUBS) continue
                 val language = f.language?.takeIf { it != "und" } ?: ""
                 val label = f.label ?: if (kind == 0 && f.height > 0) "${f.height}p" else if (language.isNotEmpty()) Locale.forLanguageTag(language).displayLanguage else "Track ${lines.size + 1}"
                 lines += "$kind\t$g:$t\t$language\t${if (group.isTrackSelected(t)) 1 else 0}\t${label.replace('\t', ' ').replace('\n', ' ')}"
