@@ -50,6 +50,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -92,6 +93,9 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private var orientationBefore = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var released = false
     private var stopped = false
+    // 0: as Media3 has them.
+    private var bufferBytes = 0
+    private var backBufferMs = 0
 
     private val tick = object : Runnable {
         override fun run() { report(); if (player?.isPlaying == true || player?.playbackState == Player.STATE_BUFFERING) main.postDelayed(this, 250) }
@@ -118,6 +122,9 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     init { activity?.application?.registerActivityLifecycleCallbacks(lifecycle) }
 
     fun setListener(l: Listener) { listener = l }
+
+    /** For the next ExoPlayer made: call it before [open]. 0 leaves a value as Media3 has it. */
+    fun setBuffers(bytes: Int, backMs: Int) { bufferBytes = bytes; backBufferMs = backMs }
 
     /** [headers] and [subtitles]: a line each, parts with tabs between. */
     fun open(url: String, headers: String, startMs: Long, title: String, mimeType: String, subtitles: String) {
@@ -149,7 +156,14 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         val item = item ?: return
         // With headers (a login token, perhaps) no redirect leads from https to http: they would go along.
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(headers.isEmpty()).setDefaultRequestProperties(headers)
-        val p = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))).build()
+        val builder = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+        if (bufferBytes > 0 || backBufferMs > 0) {
+            val load = DefaultLoadControl.Builder()
+            if (bufferBytes > 0) load.setTargetBufferBytes(bufferBytes)
+            if (backBufferMs > 0) load.setBackBuffer(backBufferMs, /* retainBackBufferFromKeyframe = */ true)
+            builder.setLoadControl(load.build())
+        }
+        val p = builder.build()
         // Audio focus, and a pause when the headphones are pulled out.
         sound(p)
         if (loops) p.repeatMode = Player.REPEAT_MODE_ONE
