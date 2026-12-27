@@ -52,6 +52,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import java.io.File
@@ -90,6 +91,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private var position = 0L
     private var playWhenReady = true
     private var speed = 1f
+    private var volume = 1f
     private var selection: TrackSelectionParameters? = null
     private var fullScreen = false
     private var orientationBefore = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -221,11 +223,19 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     }
     fun pause() { playWhenReady = false; player?.pause() }
     fun seekTo(ms: Long) { position = ms; player?.seekTo(ms); report() }
+    /** To the picture nearest to [ms] that stands on its own (a keyframe): it shows sooner. */
+    fun seekNear(ms: Long) {
+        position = ms
+        // Only for this one: the system's controls seek with what is set.
+        player?.let { it.setSeekParameters(SeekParameters.CLOSEST_SYNC); it.seekTo(ms); it.setSeekParameters(SeekParameters.EXACT) }
+        report()
+    }
+    fun setVolume(volume: Float) { this.volume = volume; if (!muted) player?.volume = volume }
     fun setMuted(muted: Boolean) { this.muted = muted; player?.let { sound(it) } }
     /** Without sound it doesn't ask for the audio focus: another app's music, and other players here, go on. */
     private fun sound(p: ExoPlayer) {
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), !muted)
-        p.volume = if (muted) 0f else 1f
+        p.volume = if (muted) 0f else volume
     }
     fun setSpeed(speed: Float) { this.speed = speed; player?.setPlaybackSpeed(speed); report() }
 
