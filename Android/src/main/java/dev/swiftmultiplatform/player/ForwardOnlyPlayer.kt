@@ -37,15 +37,16 @@ internal class ForwardOnlyPlayer(player: Player) : ForwardingPlayer(player) {
     }
 
     /** What a controller is told it may do: the buttons for the rest don't show. The player underneath reports its own commands. */
-    object Callback : MediaSession.Callback {
+    class Callback(private val goesBack: () -> Boolean) : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
             MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                .setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon().removeAll(*refused).build()).build()
+                .setAvailablePlayerCommands(commands(goesBack())).build()
     }
 
-    private companion object {
+    companion object {
+        fun commands(goesBack: Boolean): Player.Commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.let { if (goesBack) it else it.buildUpon().removeAll(*refused).build() }
         // Another item, or the same one again, would start from the beginning.
-        val refused = intArrayOf(Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        private val refused = intArrayOf(Player.COMMAND_SEEK_BACK, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_DEFAULT_POSITION, Player.COMMAND_SEEK_TO_MEDIA_ITEM, Player.COMMAND_SET_MEDIA_ITEM, Player.COMMAND_CHANGE_MEDIA_ITEMS)
     }
 }

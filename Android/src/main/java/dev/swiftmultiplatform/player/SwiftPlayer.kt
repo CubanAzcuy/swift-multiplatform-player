@@ -106,6 +106,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private var bufferBytes = 0
     private var backBufferMs = 0
     private var sessionGoesBack = true
+    private var builtFor: Uri = Uri.EMPTY
 
     private val tick = object : Runnable {
         override fun run() { report(); if (player?.isPlaying == true || player?.playbackState == Player.STATE_BUFFERING) main.postDelayed(this, 250) }
@@ -140,7 +141,16 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     fun setBuffers(bytes: Int, backMs: Int) { bufferBytes = bytes; backBufferMs = backMs }
 
     /** Whether media keys, Assistant and the notification may go back in the video. For the next session made: call it before [open]. */
-    fun setSessionGoesBack(on: Boolean) { sessionGoesBack = on }
+    /** Also while it plays. */
+    fun setSessionGoesBack(on: Boolean) {
+        if (on == sessionGoesBack) return
+        sessionGoesBack = on
+        val s = session ?: return
+        s.player = player?.let(::forSession) ?: return
+        // Those that are connected already were told what they may do.
+        for (c in s.connectedControllers) s.setAvailableCommands(c, MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS, ForwardOnlyPlayer.commands(on))
+    }
+    private fun forSession(p: Player): Player = if (sessionGoesBack) p else ForwardOnlyPlayer(p)
 
     /** [headers] and [subtitles]: a line each, parts with tabs between. */
     fun open(url: String, headers: String, startMs: Long, title: String, mimeType: String, subtitles: String) {
@@ -157,7 +167,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         // The headers belong to the data source: with others it takes another player. A session shows its player's item, so it stays, and with
         // it the service: Android lets no app start one from the background, where a playlist goes on to its next item.
         val p = player
-        if (p != null && this.headers == builtWith) {
+        if (p != null && this.headers == builtWith && (this.headers.isEmpty() || !ScopedHttpDataSource.leavesServer(builtFor, uri(url)))) {
             p.trackSelectionParameters = TrackSelectionParameters.DEFAULT
             p.setMediaItem(item!!, position); p.playWhenReady = true; p.prepare()
         } else { dispose(); if (!stopped) build() }     // opened behind the app's back: built when it shows again
@@ -170,8 +180,10 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
 
     private fun build() {
         val item = item ?: return
-        // With headers (a login token, perhaps) no redirect leads from https to http: they would go along.
-        val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(headers.isEmpty()).setDefaultRequestProperties(headers)
+        // Headers (a login token, perhaps) are for the video's own server, not for one that a redirect or a playlist names.
+        builtFor = item.localConfiguration?.uri ?: Uri.EMPTY
+        val http = if (headers.isEmpty()) DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+            else ScopedHttpDataSource.Factory().setGrantedFor(builtFor).setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(headers)
         val builder = ExoPlayer.Builder(context).setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
         if (bufferBytes > 0 || backBufferMs > 0) {
             val load = DefaultLoadControl.Builder()
@@ -192,9 +204,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         player = p
         surface?.let { p.setVideoSurfaceView(it.view) }
         if (withSession) {
-            val sessions = MediaSession.Builder(context, if (sessionGoesBack) p else ForwardOnlyPlayer(p)).setId("compose-${UUID.randomUUID()}")
-            if (!sessionGoesBack) sessions.setCallback(ForwardOnlyPlayer.Callback)
-            val s = sessions.build()
+            val s = MediaSession.Builder(context, forSession(p)).setId("compose-${UUID.randomUUID()}").setCallback(ForwardOnlyPlayer.Callback { sessionGoesBack }).build()
             session = s
             if (background) { PlaybackService.sessions.add(s); context.startService(Intent(context, PlaybackService::class.java)) }
         }
