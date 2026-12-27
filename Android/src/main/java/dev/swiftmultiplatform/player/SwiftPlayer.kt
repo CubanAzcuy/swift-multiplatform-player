@@ -96,6 +96,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     // 0: as Media3 has them.
     private var bufferBytes = 0
     private var backBufferMs = 0
+    private var sessionGoesBack = true
 
     private val tick = object : Runnable {
         override fun run() { report(); if (player?.isPlaying == true || player?.playbackState == Player.STATE_BUFFERING) main.postDelayed(this, 250) }
@@ -125,6 +126,9 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
 
     /** For the next ExoPlayer made: call it before [open]. 0 leaves a value as Media3 has it. */
     fun setBuffers(bytes: Int, backMs: Int) { bufferBytes = bytes; backBufferMs = backMs }
+
+    /** Whether media keys, Assistant and the notification may go back in the video. For the next session made: call it before [open]. */
+    fun setSessionGoesBack(on: Boolean) { sessionGoesBack = on }
 
     /** [headers] and [subtitles]: a line each, parts with tabs between. */
     fun open(url: String, headers: String, startMs: Long, title: String, mimeType: String, subtitles: String) {
@@ -176,7 +180,9 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         player = p
         surface?.let { p.setVideoSurfaceView(it.view) }
         if (withSession) {
-            val s = MediaSession.Builder(context, p).setId("compose-${UUID.randomUUID()}").build()
+            val sessions = MediaSession.Builder(context, if (sessionGoesBack) p else ForwardOnlyPlayer(p)).setId("compose-${UUID.randomUUID()}")
+            if (!sessionGoesBack) sessions.setCallback(ForwardOnlyPlayer.Callback)
+            val s = sessions.build()
             session = s
             if (background) { PlaybackService.sessions.add(s); context.startService(Intent(context, PlaybackService::class.java)) }
         }
