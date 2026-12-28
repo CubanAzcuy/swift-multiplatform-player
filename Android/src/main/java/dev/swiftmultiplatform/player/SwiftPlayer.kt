@@ -22,6 +22,7 @@ import android.app.Activity
 import android.app.Application
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
+import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -100,6 +101,10 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private var selection: TrackSelectionParameters? = null
     private var fullScreen = false
     private var orientationBefore = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    /** Full screen turned an upright screen on its side. */
+    private var turnedScreen = false
+    /** Ends the wait for the screen to be upright again, and puts back what the app asked for. */
+    private var putBackOrientation: (() -> Unit)? = null
     private var released = false
     private var stopped = false
     // 0: as Media3 has them.
@@ -358,6 +363,28 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     fun enterPictureInPicture() { if (supportsPictureInPicture()) runCatching { activity?.enterPictureInPictureMode(pipParams()) }.onFailure { android.util.Log.w("Compose", "No picture in picture", it) } }
     internal fun pictureInPicture(on: Boolean) { listener?.onPictureInPicture(on) }
 
+    /**
+     * A phone that lies flat tells Android no direction, so an app without a wish of its own would stay on its side.
+     * Upright is asked for first, and what the app had comes back when the screen has turned, or after a second where it can't.
+     */
+    private fun turnUpright(a: Activity) {
+        val before = orientationBefore
+        val callbacks = object : ComponentCallbacks {
+            override fun onConfigurationChanged(c: Configuration) { if (c.orientation == Configuration.ORIENTATION_PORTRAIT) putBackOrientation?.invoke() }
+            @Deprecated("Deprecated in Java") override fun onLowMemory() {}
+        }
+        val late = Runnable { putBackOrientation?.invoke() }
+        putBackOrientation = {
+            putBackOrientation = null
+            main.removeCallbacks(late)
+            a.unregisterComponentCallbacks(callbacks)
+            a.requestedOrientation = before
+        }
+        a.registerComponentCallbacks(callbacks)
+        main.postDelayed(late, 1000)
+        a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+    }
+
     fun setFullScreen(on: Boolean) {
         val a = activity ?: return
         if (on == fullScreen) return
@@ -373,10 +400,18 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         val size = player?.videoSize
         if (!tv) {
             if (on) {
+                // Back in before the screen was upright again: it still has to be turned at the end.
+                val stillTurned = putBackOrientation != null
+                putBackOrientation?.invoke()
                 // Kept every time: leaving puts back what the app had, a lock of its own for one.
                 orientationBefore = a.requestedOrientation
-                if (size != null && size.width > size.height) a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else a.requestedOrientation = orientationBefore
+                turnedScreen = false
+                if (size != null && size.width > size.height) {
+                    turnedScreen = stillTurned || a.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+                    a.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
+            } else if (turnedScreen && a.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) turnUpright(a)
+            else a.requestedOrientation = orientationBefore
         }
         if (player == null) listener?.onState(Player.STATE_IDLE, false, position, 0, 0, speed, 0, 0, on, "") else report()
     }
