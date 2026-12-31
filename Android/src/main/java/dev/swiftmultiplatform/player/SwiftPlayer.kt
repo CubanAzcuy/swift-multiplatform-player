@@ -30,17 +30,20 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.media.MediaCodecList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Rational
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -53,12 +56,17 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.session.MediaSession
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
 
@@ -80,6 +88,8 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         fun onCuePicture(bitmap: Bitmap, place: String)
         fun onCue(text: String)
         fun onPictureInPicture(on: Boolean)
+        /** Only after [setStats], about once a second: a line for each value that is known, its name and the value with a tab between. */
+        fun onStats(text: String)
     }
 
     private val activity = context.activity()
@@ -114,14 +124,94 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
     private var builtFor: Uri = Uri.EMPTY
 
     private val tick = object : Runnable {
-        override fun run() { report(); if (player?.isPlaying == true || player?.playbackState == Player.STATE_BUFFERING) main.postDelayed(this, 250) }
+        override fun run() {
+            report()
+            // Watched, the numbers go on while it is paused too, a second apart.
+            if (player?.isPlaying == true || player?.playbackState == Player.STATE_BUFFERING) main.postDelayed(this, 250)
+            else if (watched && player != null) main.postDelayed(this, 1000)
+        }
+    }
+
+    // What Media3 tells anyway, noted as it comes. Nothing is asked for until someone watches. No address is kept.
+    private var watched = false
+    private var statsSent = 0L
+    private var openedAt = 0L
+    private var loadingMs: Long? = null
+    private var firstPictureMs: Long? = null
+    private var droppedFrames = 0
+    private var bandwidth: Long? = null
+    private var loadMs: Long? = null
+    private var mediaMs: Long? = null
+    private var openRequests = 0
+    private var loadErrors = 0
+    private var videoFormat: Format? = null
+    private var audioFormat: Format? = null
+    private var decoder: String? = null
+    private var hardware: Boolean? = null
+    private fun forgetStats() {
+        droppedFrames = 0; bandwidth = null; loadMs = null; mediaMs = null; openRequests = 0; loadErrors = 0
+        videoFormat = null; audioFormat = null; decoder = null; hardware = null
+    }
+    private val analytics = object : AnalyticsListener {
+        override fun onDroppedVideoFrames(time: AnalyticsListener.EventTime, count: Int, elapsedMs: Long) { droppedFrames += count }
+        override fun onBandwidthEstimate(time: AnalyticsListener.EventTime, totalLoadTimeMs: Int, totalBytesLoaded: Long, bitrateEstimate: Long) { bandwidth = bitrateEstimate }
+        override fun onLoadStarted(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData, retryCount: Int) { openRequests++ }
+        override fun onLoadCompleted(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData) {
+            done()
+            if (data.dataType != C.DATA_TYPE_MEDIA || data.trackType == C.TRACK_TYPE_TEXT) return
+            loadMs = info.loadDurationMs
+            mediaMs = if (data.mediaStartTimeMs != C.TIME_UNSET && data.mediaEndTimeMs != C.TIME_UNSET) data.mediaEndTimeMs - data.mediaStartTimeMs else null
+        }
+        override fun onLoadCanceled(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData) { done() }
+        override fun onLoadError(time: AnalyticsListener.EventTime, info: LoadEventInfo, data: MediaLoadData, error: IOException, wasCanceled: Boolean) { done(); loadErrors++ }
+        private fun done() { if (openRequests > 0) openRequests-- }
+        override fun onVideoInputFormatChanged(time: AnalyticsListener.EventTime, format: Format, reuse: DecoderReuseEvaluation?) { videoFormat = format }
+        override fun onAudioInputFormatChanged(time: AnalyticsListener.EventTime, format: Format, reuse: DecoderReuseEvaluation?) { audioFormat = format }
+        override fun onVideoDecoderInitialized(time: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+            decoder = decoderName; hardware = null
+        }
+        override fun onRenderedFirstFrame(time: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+            val known = loadingMs ?: return
+            if (firstPictureMs == null) firstPictureMs = SystemClock.elapsedRealtime() - openedAt - known
+        }
+    }
+    /** Whether someone reads the numbers. */
+    fun setStats(on: Boolean) {
+        watched = on
+        statsSent = 0
+        main.removeCallbacks(tick); tick.run()
+    }
+    /** Asked of the system once for each decoder, and only while watched. Android 10 tells it. */
+    private fun isHardware(name: String): Boolean? = if (Build.VERSION.SDK_INT < 29) null
+        else MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull { it.name == name }?.isHardwareAccelerated
+    private fun sendStats(p: ExoPlayer) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - statsSent < 900) return
+        statsSent = now
+        val text = StringBuilder()
+        fun put(name: String, value: Any?) { if (value != null) text.append(name).append('\t').append(value.toString().replace('\t', ' ').replace('\n', ' ')).append('\n') }
+        p.videoDecoderCounters?.let { it.ensureUpdated(); put("dropped", it.droppedBufferCount); put("rendered", it.renderedOutputBufferCount) } ?: put("dropped", droppedFrames)
+        put("bandwidth", bandwidth)
+        put("loadMs", loadMs); put("mediaMs", mediaMs)
+        put("openRequests", openRequests); put("errors", loadErrors)
+        put("loadingMs", loadingMs); put("firstPictureMs", firstPictureMs)
+        videoFormat?.let {
+            put("videoBitrate", it.bitrate.takeIf { b -> b != Format.NO_VALUE }); put("videoCodecs", it.codecs); put("videoMime", it.sampleMimeType)
+            put("frameRate", it.frameRate.takeIf { rate -> rate > 0 })
+        }
+        audioFormat?.let { put("audioBitrate", it.bitrate.takeIf { b -> b != Format.NO_VALUE }); put("audioCodecs", it.codecs); put("audioMime", it.sampleMimeType) }
+        decoder?.let { if (hardware == null) hardware = isHardware(it); put("decoder", it); put("hardware", hardware?.let { h -> if (h) 1 else 0 }) }
+        listener?.onStats(text.toString())
     }
     private val events = object : Player.Listener {
         override fun onEvents(p: Player, events: Player.Events) {
             main.removeCallbacks(tick); tick.run()
             if (events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_VIDEO_SIZE_CHANGED)) { surface?.playing(p.isPlaying); updatePip() }
         }
-        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) { listener?.onTrackDetails(details(tracks)); listener?.onTracks(describe(tracks)) }
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+            if (loadingMs == null && !tracks.isEmpty) loadingMs = SystemClock.elapsedRealtime() - openedAt
+            listener?.onTrackDetails(details(tracks)); listener?.onTracks(describe(tracks))
+        }
         override fun onCues(cues: CueGroup) {
             cues.cues.forEach { cue -> cue.bitmap?.let { b -> place(cue, b)?.let { listener?.onCuePicture(b, it) } } }
             listener?.onCue(cues.cues.mapNotNull { it.text?.toString() }.joinToString("\n"))
@@ -168,6 +258,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         item = MediaItem.Builder().setUri(uri(url)).setMimeType(mimeType.ifEmpty { null }).setSubtitleConfigurations(extra)
             .setMediaMetadata(MediaMetadata.Builder().setTitle(title.ifEmpty { null }).build()).build()
         position = startMs; playWhenReady = true; selection = null
+        forgetStats(); openedAt = SystemClock.elapsedRealtime(); loadingMs = null; firstPictureMs = null
         listener?.onTracks(""); listener?.onCue("")
         // The headers belong to the data source: with others it takes another player. A session shows its player's item, so it stays, and with
         // it the service: Android lets no app start one from the background, where a playlist goes on to its next item.
@@ -204,6 +295,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         p.setHandleAudioBecomingNoisy(true)
         if (background) p.setWakeMode(C.WAKE_MODE_NETWORK)
         p.addListener(events)
+        p.addAnalyticsListener(analytics)
         selection?.let { p.trackSelectionParameters = it }
         p.setMediaItem(item, position); p.setPlaybackSpeed(speed); p.playWhenReady = playWhenReady; p.prepare()
         player = p
@@ -228,6 +320,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         }
         session = null
         player?.release(); player = null
+        openRequests = 0
         surface?.playing(false)
     }
     fun release() {
@@ -266,6 +359,7 @@ class SwiftPlayer(private val context: Context, private val withSession: Boolean
         val p = player ?: return
         val size = p.videoSize
         val error: PlaybackException? = p.playerError
+        if (watched) sendStats(p)
         listener?.onState(p.playbackState, p.playWhenReady, p.currentPosition, p.duration.let { if (it == C.TIME_UNSET || p.isCurrentMediaItemLive) 0 else it }, p.bufferedPosition,
             p.playbackParameters.speed, size.width, size.height, fullScreen, error?.let { it.cause?.message?.let { m -> "${it.errorCodeName}: $m" } ?: it.errorCodeName } ?: "")
     }
