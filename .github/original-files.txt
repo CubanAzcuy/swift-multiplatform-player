@@ -1,0 +1,3 @@
+# Our own files, not translated from others', so without their license header. The license header check reads this.
+Sources/SwiftMultiplatformPlayer/PlayerParts.apple.swift
+Sources/SwiftMultiplatformPlayer/VideoPlayerPool.swift
