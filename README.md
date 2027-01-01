@@ -14,9 +14,22 @@ import SwiftMultiplatformPlayer
 
 @Composable
 func Film(source: MediaSource) {
-    let player = rememberVideoPlayer(options: PlayerOptions(mediaSession: true, backgroundPlayback: false, pictureInPicture: true))
-    LaunchedEffect(ObjectIdentifier(player)) { _ in player.open(source) }
-    VideoPlayer(engine: player, modifier: Modifier.empty.fillMaxWidth().height(232))
+    let player = rememberVideoPlayer(
+        options: PlayerOptions(
+            mediaSession: true,
+            backgroundPlayback: false,
+            pictureInPicture: true
+        )
+    )
+    LaunchedEffect(ObjectIdentifier(player)) { _ in
+        player.open(source)
+    }
+    VideoPlayer(
+        engine: player,
+        modifier: Modifier.empty
+            .fillMaxWidth()
+            .height(232)
+    )
 }
 ```
 
