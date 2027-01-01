@@ -17,7 +17,10 @@ let package = Package(
     dependencies: [library("swift-multiplatform")],
     targets: [
         // Video with the system's players: AVPlayer on Apple, Media3 on Android (its Kotlin half is in Android/).
-        .target(name: "SwiftMultiplatformPlayer", dependencies: [core("SwiftMultiplatform"), core("SwiftMultiplatformRuntime"), foundation]),
+        .target(name: "SwiftMultiplatformPlayer", dependencies: [core("SwiftMultiplatform"), core("SwiftMultiplatformRuntime"), foundation,
+            // Its controls: Material 3's on Android and Linux, Cupertino's on Apple.
+            .product(name: "SwiftMultiplatformMaterial3", package: "swift-multiplatform", condition: .when(platforms: [.android, .linux])),
+            .product(name: "SwiftMultiplatformCupertino", package: "swift-multiplatform", condition: .when(platforms: [.iOS, .tvOS, .macOS, .macCatalyst, .visionOS]))]),
         .testTarget(name: "SwiftMultiplatformPlayerTests", dependencies: ["SwiftMultiplatformPlayer", core("SwiftMultiplatform"), core("SwiftMultiplatformRuntime")]),
     ],
     swiftLanguageModes: [.v5]
